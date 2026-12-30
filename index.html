@@ -2,12 +2,20 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Pear — Creative Story & Candid Chat Studio</title>
     <meta
       name="description"
       content="A bold, unfiltered-tone creative story writer and candid chatting studio supporting English, Hinglish, and Hindi."
     />
+    <meta name="theme-color" content="#11110F" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Pear" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta property="og:title" content="Pear — Creative Story & Candid Chat Studio" />
     <meta
       property="og:description"
@@ -28,6 +36,8 @@
           var isDark = saved ? saved === 'dark' : true;
           document.documentElement.classList.toggle('dark', isDark);
           document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#11110F' : '#F6F4EE');
         } catch (e) {
           document.documentElement.classList.add('dark');
         }

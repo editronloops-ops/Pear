@@ -1,6 +1,7 @@
 import React from 'react';
 import { Moon, Sun, X, BookOpen, MessageSquare, Library, Home, LogOut, Users } from 'lucide-react';
 import type { AppView, ThemeMode } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface StudioSidebarProps {
   activeView: AppView;
@@ -39,7 +40,7 @@ export function StudioSidebar({
   onOpenAdminUsers,
 }: StudioSidebarProps) {
   const sidebarBody = (
-    <div className="flex h-full flex-col bg-[#EFECE3] dark:bg-[#161613] text-[#191815] dark:text-[#EFECE4] border-r border-[#DCD7CA] dark:border-[#2C2B25]">
+    <div className="flex h-full flex-col bg-[#EFECE3] dark:bg-[#161613] text-[#191815] dark:text-[#EFECE4] border-r border-[#DCD7CA] dark:border-[#2C2B25] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* Brand Header */}
       <div className="flex items-center justify-between px-4 py-3.5 border-b border-[#DCD7CA] dark:border-[#2C2B25] shrink-0">
         <button
@@ -102,6 +103,10 @@ export function StudioSidebar({
       {/* Independently scrolling contextual controls */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-5">
         {children}
+      </div>
+
+      <div className="px-3 py-2.5 border-t border-[#DCD7CA] dark:border-[#2C2B25] shrink-0 empty:hidden">
+        <PWAInstallButton variant="full" label="Download Pear App" />
       </div>
 
       {footerAction ? (

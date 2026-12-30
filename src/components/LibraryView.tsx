@@ -18,6 +18,8 @@ import {
   formatRelativeTime,
   getModeDef,
 } from '../lib/storage';
+import { PWAInstallButton } from './PWAInstallButton';
+import { MobileBottomNav } from './MobileBottomNav';
 
 interface LibraryViewProps {
   theme: ThemeMode;
@@ -126,8 +128,8 @@ export function LibraryView({
 
   return (
     <div className="min-h-dvh bg-[#F6F4EE] dark:bg-[#11110F] text-[#191815] dark:text-[#EFECE4]">
-      <header className="sticky top-0 z-30 border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE]/95 dark:bg-[#11110F]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-8 px-5 sm:px-8 h-16">
+      <header className="sticky top-0 z-30 border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE]/95 dark:bg-[#11110F]/95 backdrop-blur-sm pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 sm:gap-8 px-4 sm:px-8 h-14 sm:h-16">
           <button
             type="button"
             onClick={() => onNavigate('home')}
@@ -168,18 +170,21 @@ export function LibraryView({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={onNewStory}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-semibold bg-[#4F6413] text-[#FAF9F5] hover:bg-[#41530F] dark:bg-[#B8CF5E] dark:text-[#11110F] dark:hover:bg-[#A6BD4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Draft</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="subtle" label="App" />
+            <button
+              type="button"
+              onClick={onNewStory}
+              className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-md text-xs font-semibold bg-[#4F6413] text-[#FAF9F5] hover:bg-[#41530F] dark:bg-[#B8CF5E] dark:text-[#11110F] dark:hover:bg-[#A6BD4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Draft</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1200px] px-5 sm:px-8 py-10 space-y-8">
+      <main className="mx-auto max-w-[1200px] px-4 sm:px-8 py-8 sm:py-10 pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+5rem))] md:pb-10 space-y-8">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#DCD7CA] dark:border-[#2C2B25] pb-6">
           <div className="space-y-1">
             <h1 className="font-editorial text-3xl font-semibold tracking-tight">Library</h1>
@@ -233,7 +238,7 @@ export function LibraryView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search titles, genres, characters, or prose..."
-              className="w-full pl-9 pr-3 py-2.5 rounded-lg text-sm bg-[#FAF9F5] dark:bg-[#181815] border border-[#DCD7CA] dark:border-[#2C2B25] text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
+              className="w-full pl-9 pr-3 py-2.5 rounded-lg text-base sm:text-sm bg-[#FAF9F5] dark:bg-[#181815] border border-[#DCD7CA] dark:border-[#2C2B25] text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
             />
           </div>
           <div className="flex items-center gap-1 p-1 rounded-lg bg-[#EFECE3] dark:bg-[#181815] border border-[#DCD7CA] dark:border-[#2C2B25] shrink-0">
@@ -356,6 +361,8 @@ export function LibraryView({
           </div>
         )}
       </main>
+
+      <MobileBottomNav activeView="library" onNavigate={onNavigate} />
     </div>
   );
 }

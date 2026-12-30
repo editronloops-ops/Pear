@@ -812,7 +812,7 @@ export function ChatView({
       {/* Main Chat Column */}
       <div className="relative flex flex-1 min-w-0 flex-col h-full overflow-hidden">
         {/* Single-line Top Toolbar */}
-        <header className="flex items-center justify-between gap-3 h-14 px-3 sm:px-6 border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE] dark:bg-[#11110F] shrink-0">
+        <header className="flex items-center justify-between gap-2 sm:gap-3 min-h-[3.5rem] px-3 sm:px-6 pt-[env(safe-area-inset-top)] border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE] dark:bg-[#11110F] shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -1162,7 +1162,7 @@ export function ChatView({
                     ? `Reply to ${activeChat.characterSheet.characterName}... (or use [OOC: ...])`
                     : 'Talk straight, pitch a scene, or push an idea...'
                 }
-                className="flex-1 min-w-0 max-h-[168px] resize-none bg-transparent py-1.5 text-[15px] leading-relaxed text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none"
+                className="flex-1 min-w-0 max-h-[168px] resize-none bg-transparent py-1.5 text-base sm:text-[15px] leading-relaxed text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none"
               />
 
               {isStreaming ? (

@@ -560,7 +560,7 @@ export function StoryView({
       {/* Main Manuscript Column */}
       <div className="relative flex flex-1 min-w-0 flex-col lg:h-full lg:overflow-hidden">
         {/* Top Single-Line Toolbar */}
-        <header className="sticky top-0 lg:static z-20 flex items-center justify-between gap-3 h-14 px-3 sm:px-6 border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE] dark:bg-[#11110F] shrink-0">
+        <header className="sticky top-0 lg:static z-20 flex items-center justify-between gap-2 sm:gap-3 min-h-[3.5rem] px-3 sm:px-6 pt-[env(safe-area-inset-top)] border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE] dark:bg-[#11110F] shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -763,7 +763,7 @@ export function StoryView({
                 }))
               }
               placeholder="Premise for a new draft, or steering direction for Continue / Twist / Intensify / Polish..."
-              className="w-full resize-none rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3 py-2 text-sm leading-relaxed text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
+              className="w-full resize-none rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3 py-2 text-base sm:text-sm leading-relaxed text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">

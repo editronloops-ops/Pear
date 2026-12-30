@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, Moon, Sun, ArrowRight, ShieldCheck, Mail } from 'lucide-react';
 import type { AuthUser, ThemeMode } from '../types';
 import { HERO_BANNER_IMAGE } from '../data/presets';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   theme: ThemeMode;
@@ -222,19 +223,22 @@ export function LoginScreen({
   return (
     <div className="min-h-dvh grid grid-cols-1 lg:grid-cols-12 bg-[#F6F4EE] dark:bg-[#11110F] text-[#191815] dark:text-[#EFECE4]">
       {/* Left Auth Column */}
-      <div className="lg:col-span-6 flex flex-col justify-between px-6 sm:px-12 py-8 min-h-dvh">
-        <header className="flex items-center justify-between gap-4">
+      <div className="lg:col-span-6 flex flex-col justify-between px-5 sm:px-12 py-6 sm:py-8 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] min-h-dvh">
+        <header className="flex items-center justify-between gap-3">
           <span className="font-editorial text-2xl font-semibold tracking-tight whitespace-nowrap shrink-0">
             Pear
           </span>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[#5C5950] dark:text-[#9A968A] hover:text-[#191815] dark:hover:text-[#EFECE4] hover:bg-[#EFECE3] dark:hover:bg-[#1D1D18] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span>{theme === 'dark' ? 'Paper' : 'Ink'}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton variant="subtle" label="Download App" />
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[#5C5950] dark:text-[#9A968A] hover:text-[#191815] dark:hover:text-[#EFECE4] hover:bg-[#EFECE3] dark:hover:bg-[#1D1D18] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span>{theme === 'dark' ? 'Paper' : 'Ink'}</span>
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-[420px] py-10 space-y-7">
@@ -338,7 +342,7 @@ export function LoginScreen({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="How should Pear address you?"
-                  className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3.5 py-2.5 text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
+                  className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3.5 py-2.5 text-base sm:text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
                 />
               </label>
             ) : null}
@@ -355,7 +359,7 @@ export function LoginScreen({
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
                 required
-                className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3.5 py-2.5 text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] read-only:opacity-75 focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
+                className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3.5 py-2.5 text-base sm:text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] read-only:opacity-75 focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
               />
             </label>
 
@@ -459,7 +463,7 @@ export function LoginScreen({
             {error ? (
               <div
                 role="alert"
-                className="rounded-lg border border-[#8F2D22]/40 dark:border-[#E57368]/40 bg-[#8F2D22]/10 dark:bg-[#E57368]/10 px-3.5 py-2.5 text-xs text-[#6B1F17] dark:text-[#F4B4AE]"
+                className="rounded-lg border border-[#8F2D22]/40 dark:border-[#E57368]/40 bg-[#8F2D22]/10 dark:bg-[#E57368]/10 px-3.5 py-2.5 text-xs leading-relaxed break-words text-[#6B1F17] dark:text-[#F4B4AE]"
               >
                 {error}
               </div>

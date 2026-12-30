@@ -29,6 +29,8 @@
     font-family: var(--font-sans);
     background-color: var(--color-paper-bg);
     color: var(--color-paper-ink);
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: none;
   }
 
   html.dark {
@@ -42,6 +44,16 @@
     background-color: inherit;
     color: inherit;
     overflow-x: hidden;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
   }
 }
 

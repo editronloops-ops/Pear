@@ -316,8 +316,13 @@ interface StoredAccount {
 }
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+if (process.env.VERCEL && !(process.env.SESSION_SECRET || '').trim()) {
+  console.warn(
+    '[Pear] SESSION_SECRET is not set on Vercel. Set a stable random SESSION_SECRET in Vercel Project Settings > Environment Variables so user sessions stay valid across serverless instances.'
+  );
+}
 const SESSION_SECRET =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 
 interface StoredChatMessage {
   id: string;
@@ -487,22 +492,127 @@ function recordOtpSend(key: string): void {
   }
 }
 
+function stripOuterQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function sanitizeProviderMessage(raw: string): string {
+  return raw
+    .replace(/\bre_[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
+class ResendApiError extends Error {
+  status: number;
+  providerName: string;
+  providerMessage: string;
+
+  constructor(status: number, providerName: string, providerMessage: string) {
+    super(providerMessage);
+    this.name = 'ResendApiError';
+    this.status = status;
+    this.providerName = providerName;
+    this.providerMessage = providerMessage;
+  }
+}
+
+function mapResendError(err: unknown): { status: number; message: string } {
+  if (err instanceof Error && err.message === 'RESEND_NOT_CONFIGURED') {
+    return {
+      status: 503,
+      message: 'Add RESEND_API_KEY in Settings > Secrets to send OTP emails.',
+    };
+  }
+
+  if (err instanceof ResendApiError) {
+    const clean = sanitizeProviderMessage(err.providerMessage);
+    const lower = clean.toLowerCase();
+
+    if (err.status === 401 || lower.includes('api key is invalid') || lower.includes('invalid api key')) {
+      return {
+        status: 502,
+        message: 'Resend rejected RESEND_API_KEY (invalid or revoked). Double-check the key in Settings > Secrets.',
+      };
+    }
+
+    if (
+      lower.includes('only send testing emails') ||
+      lower.includes('your own email address')
+    ) {
+      return {
+        status: 502,
+        message:
+          'Resend is in testing mode (onboarding@resend.dev), so it can only email your own Resend account address. Verify a custom domain at resend.com/domains and set RESEND_FROM_EMAIL (e.g. Pear <noreply@yourdomain.com>) in Settings > Secrets.',
+      };
+    }
+
+    if (lower.includes('domain is not verified') || lower.includes('not verified')) {
+      return {
+        status: 502,
+        message: `Sender domain is not verified in Resend (${clean}). Verify it at resend.com/domains or update RESEND_FROM_EMAIL in Settings > Secrets.`,
+      };
+    }
+
+    if (lower.includes('restricted') || lower.includes('permission')) {
+      return {
+        status: 502,
+        message: `Resend key lacks permission to send emails (${clean}). Create a Sending access key in Resend and update RESEND_API_KEY.`,
+      };
+    }
+
+    if (err.status === 422) {
+      return {
+        status: 502,
+        message: `Invalid email sender or recipient in Resend (${clean}). Set RESEND_FROM_EMAIL to a verified domain like Pear <noreply@yourdomain.com>, or leave it blank to test with onboarding@resend.dev.`,
+      };
+    }
+
+    if (err.status === 429) {
+      return {
+        status: 429,
+        message: 'Resend rate limit reached. Wait a moment and try again.',
+      };
+    }
+
+    return {
+      status: 502,
+      message: `Resend error (${err.status}): ${clean || 'Unable to deliver verification email.'}`,
+    };
+  }
+
+  return {
+    status: 502,
+    message: 'Could not reach Resend right now. Please try again in a moment.',
+  };
+}
+
 async function sendOtpEmailViaResend(toEmail: string, code: string): Promise<void> {
-  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const apiKey = stripOuterQuotes(process.env.RESEND_API_KEY || '');
   if (!apiKey) {
     throw new Error('RESEND_NOT_CONFIGURED');
   }
 
-  const fromEmail =
-    (process.env.RESEND_FROM_EMAIL || '').trim() || 'Pear <onboarding@resend.dev>';
+  const rawFrom = stripOuterQuotes(process.env.RESEND_FROM_EMAIL || '');
+  const fromEmail = rawFrom || 'Pear <onboarding@resend.dev>';
 
-  const subject = `${code} is your Pear sign-in code`;
+  const subject = `${code} is your Pear verification code`;
   const text = `Your Pear verification code is: ${code}\n\nThis code expires in 10 minutes. If you did not request it, you can safely ignore this email.`;
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 480px; margin: 0 auto; padding: 32px 24px; color: #191815; background: #FAF9F5; border: 1px solid #DCD7CA; border-radius: 12px;">
       <p style="font-size: 20px; font-weight: 600; margin: 0 0 16px;">Pear</p>
       <p style="font-size: 14px; line-height: 1.6; color: #5C5950; margin: 0 0 20px;">
-        Use the one-time code below to sign in to Pear. It expires in <strong>10 minutes</strong>.
+        Use the one-time code below to verify your Pear account. It expires in <strong>10 minutes</strong>.
       </p>
       <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 700; letter-spacing: 0.25em; padding: 16px 20px; background: #EFECE3; border-radius: 8px; text-align: center; color: #191815; margin-bottom: 20px;">
         ${code}
@@ -526,15 +636,18 @@ async function sendOtpEmailViaResend(toEmail: string, code: string): Promise<voi
       text,
       html,
     }),
+    signal: AbortSignal.timeout(12000),
   });
 
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({} as Record<string, unknown>));
+    const providerName = typeof errBody?.name === 'string' ? errBody.name : '';
     const providerMsg =
       typeof errBody?.message === 'string'
         ? errBody.message
         : `Resend returned status ${res.status}`;
-    throw new Error(`RESEND_FAILED:${providerMsg}`);
+    console.error('[Resend OTP]', res.status, providerName, sanitizeProviderMessage(providerMsg));
+    throw new ResendApiError(res.status, providerName, providerMsg);
   }
 }
 
@@ -680,6 +793,7 @@ function requireAdmin(
 }
 
 const app = express();
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '4mb' }));
 
@@ -746,17 +860,8 @@ app.post('/api/auth/otp/send', async (req, res) => {
   try {
     await sendOtpEmailViaResend(email, code);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg === 'RESEND_NOT_CONFIGURED') {
-      res.status(503).json({
-        message: 'Add RESEND_API_KEY in Settings > Secrets to send OTP emails.',
-      });
-      return;
-    }
-    res.status(502).json({
-      message:
-        'Could not send OTP email via Resend. Check your RESEND_API_KEY and verified sender domain (RESEND_FROM_EMAIL).',
-    });
+    const mapped = mapResendError(err);
+    res.status(mapped.status).json({ message: mapped.message });
     return;
   }
 
@@ -956,17 +1061,8 @@ app.post('/api/auth/register', async (req, res) => {
   try {
     await sendOtpEmailViaResend(email, code);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg === 'RESEND_NOT_CONFIGURED') {
-      res.status(503).json({
-        message: 'Add RESEND_API_KEY in Settings > Secrets to send OTP emails.',
-      });
-      return;
-    }
-    res.status(502).json({
-      message:
-        'Could not send verification OTP via Resend. Check your RESEND_API_KEY and verified sender domain (RESEND_FROM_EMAIL).',
-    });
+    const mapped = mapResendError(err);
+    res.status(mapped.status).json({ message: mapped.message });
     return;
   }
 
@@ -1432,7 +1528,11 @@ async function startServer(): Promise<void> {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Pear server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start Pear server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;

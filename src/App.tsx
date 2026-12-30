@@ -29,6 +29,7 @@ import { LibraryView } from './components/LibraryView';
 import { NewChatModal } from './components/NewChatModal';
 import { LoginScreen } from './components/LoginScreen';
 import { AdminUsersModal } from './components/AdminUsersModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
@@ -50,11 +51,15 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const chatsOwnerRef = useRef<string | null>(null);
 
-  // Sync Tailwind v4 dark class & browser color-scheme
+  // Sync Tailwind v4 dark class, browser color-scheme, and PWA status bar theme-color
   useEffect(() => {
     const isDark = theme === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#11110F' : '#F6F4EE');
+    }
     saveTheme(theme);
   }, [theme]);
 
@@ -559,11 +564,13 @@ export default function App() {
         />
       ) : null}
 
+      <OfflineIndicator />
+
       {toast ? (
         <div
           role="status"
           aria-live="polite"
-          className="fixed left-1/2 bottom-20 -translate-x-1/2 z-50 rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#191815] dark:bg-[#EFECE4] text-[#FAF9F5] dark:text-[#11110F] px-4 py-2 text-xs font-medium shadow-lg pointer-events-none"
+          className="fixed left-1/2 bottom-[max(5rem,calc(env(safe-area-inset-bottom)+4.5rem))] md:bottom-20 -translate-x-1/2 z-50 rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#191815] dark:bg-[#EFECE4] text-[#FAF9F5] dark:text-[#11110F] px-4 py-2 text-xs font-medium shadow-lg pointer-events-none whitespace-nowrap"
         >
           {toast}
         </div>

@@ -3,6 +3,8 @@ import { ArrowRight, Moon, Sun, BookOpen, MessageSquare, Users } from 'lucide-re
 import type { AppView, ChatPreset, ChatSession, StoryDraft, StoryStarter, ThemeMode } from '../types';
 import { CHAT_PRESETS, HERO_BANNER_IMAGE, STORY_STARTERS, WRITER_DESK_IMAGE } from '../data/presets';
 import { countWords, formatRelativeTime } from '../lib/storage';
+import { PWAInstallButton } from './PWAInstallButton';
+import { MobileBottomNav } from './MobileBottomNav';
 
 interface HomeViewProps {
   theme: ThemeMode;
@@ -45,8 +47,8 @@ export function HomeView({
   return (
     <div className="min-h-dvh bg-[#F6F4EE] dark:bg-[#11110F] text-[#191815] dark:text-[#EFECE4]">
       {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE]/95 dark:bg-[#11110F]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-8 px-5 sm:px-8 h-16">
+      <header className="sticky top-0 z-30 border-b border-[#DCD7CA] dark:border-[#2C2B25] bg-[#F6F4EE]/95 dark:bg-[#11110F]/95 backdrop-blur-sm pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-4 sm:gap-8 px-4 sm:px-8 h-14 sm:h-16">
           <a
             href="#top"
             onClick={(e) => {
@@ -90,13 +92,26 @@ export function HomeView({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={onNewChat}
-            className="px-4 py-2 rounded-md text-xs font-semibold bg-[#4F6413] text-[#FAF9F5] hover:bg-[#41530F] dark:bg-[#B8CF5E] dark:text-[#11110F] dark:hover:bg-[#A6BD4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            New Chat
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:block">
+              <PWAInstallButton variant="subtle" label="Download App" />
+            </div>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to Paper theme' : 'Switch to Ink theme'}
+              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-md text-[#5C5950] dark:text-[#9A968A] hover:bg-[#EFECE3] dark:hover:bg-[#1D1D18] shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="px-3.5 sm:px-4 py-2 rounded-md text-xs font-semibold bg-[#4F6413] text-[#FAF9F5] hover:bg-[#41530F] dark:bg-[#B8CF5E] dark:text-[#11110F] dark:hover:bg-[#A6BD4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              New Chat
+            </button>
+          </div>
         </div>
       </header>
 
@@ -122,11 +137,11 @@ export function HomeView({
             </div>
 
             <div className="space-y-6">
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => onNavigate('story')}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md text-sm font-semibold bg-[#4F6413] text-[#FAF9F5] hover:bg-[#41530F] dark:bg-[#B8CF5E] dark:text-[#11110F] dark:hover:bg-[#A6BD4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-md text-sm font-semibold bg-[#4F6413] text-[#FAF9F5] hover:bg-[#41530F] dark:bg-[#B8CF5E] dark:text-[#11110F] dark:hover:bg-[#A6BD4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <BookOpen className="w-4 h-4" />
                   <span>Write Story</span>
@@ -134,29 +149,19 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => onNavigate('chat')}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md text-sm font-medium border border-[#DCD7CA] dark:border-[#2C2B25] text-[#191815] dark:text-[#EFECE4] hover:bg-[#EFECE3] dark:hover:bg-[#1C1C18] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-md text-sm font-medium border border-[#DCD7CA] dark:border-[#2C2B25] text-[#191815] dark:text-[#EFECE4] hover:bg-[#EFECE3] dark:hover:bg-[#1C1C18] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Open Chat</span>
                 </button>
+                <PWAInstallButton variant="default" label="Download App" />
                 <button
                   type="button"
                   onClick={() => onNavigate('library')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium text-[#5C5950] dark:text-[#9A968A] hover:text-[#191815] dark:hover:text-[#EFECE4] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium text-[#5C5950] dark:text-[#9A968A] hover:text-[#191815] dark:hover:text-[#EFECE4] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>Library</span>
                   <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="flex md:hidden items-center gap-4 pt-1 border-t border-[#DCD7CA] dark:border-[#2C2B25]">
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5C5950] dark:text-[#9A968A] cursor-pointer"
-                >
-                  {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                  <span>Switch to {theme === 'dark' ? 'Paper' : 'Ink'}</span>
                 </button>
               </div>
             </div>
@@ -364,13 +369,13 @@ export function HomeView({
         ) : null}
       </main>
 
-      <footer className="border-t border-[#DCD7CA] dark:border-[#2C2B25] py-8">
-        <div className="mx-auto max-w-[1240px] px-5 sm:px-8 flex flex-wrap items-center justify-between gap-4 text-xs text-[#5C5950] dark:text-[#9A968A]">
+      <footer className="border-t border-[#DCD7CA] dark:border-[#2C2B25] py-8 pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+5rem))] md:pb-8">
+        <div className="mx-auto max-w-[1240px] px-4 sm:px-8 flex flex-wrap items-center justify-between gap-4 text-xs text-[#5C5950] dark:text-[#9A968A]">
           <div className="flex items-center gap-3">
             <span className="font-editorial text-sm text-[#191815] dark:text-[#EFECE4]">Pear</span>
             <span>Stories and chats stay saved locally. Export to Markdown anytime.</span>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-mono text-[11px] text-[#5C5950] dark:text-[#9A968A]">
               {userEmail} · {userRole}
             </span>
@@ -378,7 +383,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={onOpenAdminUsers}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#4F6413]/40 dark:border-[#B8CF5E]/40 text-xs font-medium text-[#4F6413] dark:text-[#B8CF5E] hover:bg-[#4F6413]/10 dark:hover:bg-[#B8CF5E]/12 whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#4F6413]/40 dark:border-[#B8CF5E]/40 text-xs font-medium text-[#4F6413] dark:text-[#B8CF5E] hover:bg-[#4F6413]/10 dark:hover:bg-[#B8CF5E]/12 whitespace-nowrap cursor-pointer"
               >
                 <Users className="w-3.5 h-3.5" />
                 <span>Admin</span>
@@ -387,13 +392,15 @@ export function HomeView({
             <button
               type="button"
               onClick={onLogout}
-              className="px-2.5 py-1 rounded-md border border-[#DCD7CA] dark:border-[#2C2B25] text-xs font-medium text-[#191815] dark:text-[#EFECE4] hover:bg-[#EFECE3] dark:hover:bg-[#1C1C18] whitespace-nowrap cursor-pointer"
+              className="px-2.5 py-1.5 rounded-md border border-[#DCD7CA] dark:border-[#2C2B25] text-xs font-medium text-[#191815] dark:text-[#EFECE4] hover:bg-[#EFECE3] dark:hover:bg-[#1C1C18] whitespace-nowrap cursor-pointer"
             >
               Sign out
             </button>
           </div>
         </div>
       </footer>
+
+      <MobileBottomNav activeView="home" onNavigate={onNavigate} />
     </div>
   );
 }
