@@ -1,0 +1,118 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-pear-accent-light: #4F6413;
+  --color-pear-accent-dark: #B8CF5E;
+
+  --color-paper-bg: #F6F4EE;
+  --color-paper-surface: #EFECE3;
+  --color-paper-elevated: #FAF9F5;
+  --color-paper-border: #DCD7CA;
+  --color-paper-ink: #191815;
+  --color-paper-muted: #5C5950;
+
+  --color-ink-bg: #11110F;
+  --color-ink-surface: #181815;
+  --color-ink-elevated: #1F1F1B;
+  --color-ink-border: #2C2B25;
+  --color-ink-text: #EFECE4;
+  --color-ink-muted: #9A968A;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-paper-bg);
+    color: var(--color-paper-ink);
+  }
+
+  html.dark {
+    background-color: var(--color-ink-bg);
+    color: var(--color-ink-text);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: inherit;
+    color: inherit;
+    overflow-x: hidden;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+}
+
+.story-prose {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  font-size: 1.125rem;
+  line-height: 1.8;
+  letter-spacing: -0.005em;
+}
+
+@keyframes pear-typing-dot {
+  0%, 80%, 100% {
+    transform: translateY(0) scale(0.75);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translateY(-3px) scale(1);
+    opacity: 1;
+  }
+}
+
+.pear-typing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  display: inline-block;
+  animation: pear-typing-dot 1.2s ease-in-out infinite;
+}
+
+.pear-typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.pear-typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pear-typing-dot {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* Subtle editorial scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 116, 102, 0.32) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(120, 116, 102, 0.3);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(120, 116, 102, 0.5);
+}
