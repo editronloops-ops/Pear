@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   MessageSquare,
+  RefreshCw,
   Search,
   Trash2,
   Users,
@@ -69,6 +70,8 @@ export function AdminUsersModal({
   const [selectedChat, setSelectedChat] = useState<AdminChatRow | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
+  const [refreshTick, setRefreshTick] = useState(0);
+
   useEffect(() => {
     if (!open) {
       setSelectedChat(null);
@@ -80,9 +83,11 @@ export function AdminUsersModal({
 
     Promise.all([
       fetch('/api/admin/users', {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${authToken}` },
       }),
       fetch('/api/admin/chats', {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${authToken}` },
       }),
     ])
@@ -133,7 +138,7 @@ export function AdminUsersModal({
     return () => {
       active = false;
     };
-  }, [open, authToken, onUnauthorized]);
+  }, [open, authToken, onUnauthorized, refreshTick]);
 
   useEffect(() => {
     if (!open) return;
@@ -302,14 +307,25 @@ export function AdminUsersModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close admin panel"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#5C5950] dark:text-[#9A968A] hover:bg-[#EFECE3] dark:hover:bg-[#23231E] shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              disabled={loading}
+              aria-label="Refresh users and chats"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#5C5950] dark:text-[#9A968A] hover:bg-[#EFECE3] dark:hover:bg-[#23231E] disabled:opacity-50 shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close admin panel"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#5C5950] dark:text-[#9A968A] hover:bg-[#EFECE3] dark:hover:bg-[#23231E] shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Admin-only storage status notice */}

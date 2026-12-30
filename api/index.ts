@@ -372,6 +372,7 @@ interface SupabaseConfig {
 }
 
 let lastSupabaseWarning: string | null = null;
+const pendingUserBackfills = new Map<string, StoredAccount>();
 
 function sanitizeSupabaseErrorText(raw: string): string {
   return raw
@@ -398,6 +399,28 @@ function getSupabaseConfig(): SupabaseConfig | null {
   return { url, key };
 }
 
+function detectNonPrivilegedSupabaseKey(apiKey: string): string | null {
+  if (apiKey.startsWith('sb_publishable_')) {
+    return 'SUPABASE_SERVICE_ROLE_KEY is set to a publishable key (sb_publishable_...). Replace it with your Secret key (sb_secret_...) or legacy service_role key.';
+  }
+  if (apiKey.startsWith('eyJ')) {
+    const parts = apiKey.split('.');
+    if (parts.length === 3) {
+      try {
+        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+          role?: string;
+        };
+        if (payload?.role === 'anon') {
+          return 'SUPABASE_SERVICE_ROLE_KEY is set to the anon key. Replace it with your service_role or sb_secret_ key.';
+        }
+      } catch {
+        // Ignore decode errors
+      }
+    }
+  }
+  return null;
+}
+
 function buildSupabaseHeaders(apiKey: string, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
     apikey: apiKey,
@@ -409,6 +432,72 @@ function buildSupabaseHeaders(apiKey: string, extra?: Record<string, string>): R
     headers.Authorization = `Bearer ${apiKey}`;
   }
   return headers;
+}
+
+async function ensureSupabaseAuthUser(account: {
+  email: string;
+  name?: string;
+  role: 'admin' | 'user';
+}): Promise<void> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return;
+  try {
+    const res = await fetch(`${cfg.url}/auth/v1/admin/users`, {
+      method: 'POST',
+      headers: buildSupabaseHeaders(cfg.key),
+      body: JSON.stringify({
+        email: account.email.trim().toLowerCase(),
+        password: crypto.randomBytes(24).toString('base64url'),
+        email_confirm: true,
+        user_metadata: {
+          name: account.name || '',
+          role: account.role,
+          source: 'pear',
+        },
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok && res.status !== 422) {
+      const text = await res.text().catch(() => '');
+      const clean = sanitizeSupabaseErrorText(text || `HTTP ${res.status}`);
+      if (!clean.toLowerCase().includes('already')) {
+        console.error('[Supabase Auth]', res.status, clean);
+      }
+    }
+  } catch (err) {
+    console.error(
+      '[Supabase Auth]',
+      sanitizeSupabaseErrorText(err instanceof Error ? err.message : 'Network error')
+    );
+  }
+}
+
+async function deleteSupabaseAuthUser(email: string): Promise<void> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return;
+  const target = email.trim().toLowerCase();
+  try {
+    const listRes = await fetch(`${cfg.url}/auth/v1/admin/users?page=1&per_page=100`, {
+      method: 'GET',
+      headers: buildSupabaseHeaders(cfg.key),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!listRes.ok) return;
+    const body = (await listRes.json().catch(() => ({}))) as {
+      users?: Array<{ id?: string; email?: string }>;
+    };
+    const match = Array.isArray(body?.users)
+      ? body.users.find((u) => (u.email || '').toLowerCase() === target && typeof u.id === 'string')
+      : undefined;
+    if (!match?.id) return;
+    await fetch(`${cfg.url}/auth/v1/admin/users/${encodeURIComponent(match.id)}`, {
+      method: 'DELETE',
+      headers: buildSupabaseHeaders(cfg.key),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    // Non-fatal cleanup
+  }
 }
 
 async function supabaseRequest<T>(
@@ -437,13 +526,18 @@ async function supabaseRequest<T>(
       } catch {
         // Keep raw truncated text
       }
-      const clean = sanitizeSupabaseErrorText(msg || `HTTP ${res.status}`);
+      let clean = sanitizeSupabaseErrorText(msg || `HTTP ${res.status}`);
+      if (res.status === 403 && clean.toLowerCase().includes('permission denied')) {
+        const keyIssue = detectNonPrivilegedSupabaseKey(cfg.key);
+        clean = keyIssue
+          ? `${clean} — ${keyIssue}`
+          : `${clean} — Run GRANT ALL PRIVILEGES on pear_users, pear_otp_challenges, pear_chats TO service_role in Supabase SQL Editor and confirm SUPABASE_SERVICE_ROLE_KEY is your sb_secret_ / service_role key.`;
+      }
       lastSupabaseWarning = clean;
       console.error('[Supabase]', res.status, pathWithQuery.split('?')[0], clean);
       return { ok: false, status: res.status, data: null, error: clean };
     }
 
-    lastSupabaseWarning = null;
     if (res.status === 204) {
       return { ok: true, status: 204, data: null };
     }
@@ -564,24 +658,45 @@ async function dbUpsertUser(account: StoredAccount): Promise<{ ok: boolean; erro
     },
     { Prefer: 'resolution=merge-duplicates,return=minimal' }
   );
+  if (res.ok) {
+    pendingUserBackfills.delete(normalized);
+    // Also mirror the verified account into Supabase Authentication > Users
+    await ensureSupabaseAuthUser({
+      email: normalized,
+      name: normalizedAccount.name,
+      role: normalizedAccount.role,
+    });
+  } else {
+    pendingUserBackfills.set(normalized, normalizedAccount);
+  }
   return { ok: res.ok, error: res.error };
 }
 
-async function dbListUsers(): Promise<StoredAccount[]> {
+async function flushPendingUserBackfills(): Promise<void> {
+  if (!getSupabaseConfig() || pendingUserBackfills.size === 0) return;
+  for (const account of Array.from(pendingUserBackfills.values())) {
+    await dbUpsertUser(account);
+  }
+}
+
+async function dbListUsers(): Promise<{ users: StoredAccount[]; error?: string }> {
   if (getSupabaseConfig()) {
+    await flushPendingUserBackfills();
     const res = await supabaseRequest<SbUserRow[]>(
       'pear_users?select=*&order=created_at.desc'
     );
     if (res.ok && Array.isArray(res.data)) {
-      return res.data.map(mapSbUser);
+      return { users: res.data.map(mapSbUser) };
     }
+    return { users: Array.from(registeredUsers.values()), error: res.error };
   }
-  return Array.from(registeredUsers.values());
+  return { users: Array.from(registeredUsers.values()) };
 }
 
 async function dbDeleteUser(email: string): Promise<boolean> {
   const normalized = email.trim().toLowerCase();
   let deleted = registeredUsers.delete(normalized);
+  pendingUserBackfills.delete(normalized);
   userChatsStore.delete(normalized);
   if (getSupabaseConfig()) {
     await supabaseRequest(
@@ -597,6 +712,7 @@ async function dbDeleteUser(email: string): Promise<boolean> {
     if (res.ok && Array.isArray(res.data)) {
       deleted = deleted || res.data.length > 0;
     }
+    await deleteSupabaseAuthUser(normalized);
   }
   return deleted;
 }
@@ -1211,11 +1327,47 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '4mb' }));
 
+let envAdminSeeded = false;
+let envAdminSeedRetryAfter = 0;
+let envAdminSeedInFlight: Promise<void> | null = null;
+
+async function ensureEnvAdminSeeded(): Promise<void> {
+  if (envAdminSeeded || envAdminSeedInFlight) return envAdminSeedInFlight || undefined;
+  if (Date.now() < envAdminSeedRetryAfter) return;
+  const envAdmin = getEnvAdmin();
+  if (!envAdmin || !getSupabaseConfig()) return;
+
+  envAdminSeedInFlight = (async () => {
+    try {
+      const saved = await dbUpsertUser({
+        email: envAdmin.email,
+        name: 'Admin',
+        role: 'admin',
+        passwordHash: 'env-managed',
+        createdAt: Date.now(),
+      });
+      if (saved.ok) {
+        envAdminSeeded = true;
+        envAdminSeedRetryAfter = 0;
+      } else {
+        envAdminSeedRetryAfter = Date.now() + 30_000;
+      }
+    } catch {
+      envAdminSeedRetryAfter = Date.now() + 30_000;
+    } finally {
+      envAdminSeedInFlight = null;
+    }
+  })();
+
+  await envAdminSeedInFlight;
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, model: MODEL_ID });
 });
 
-app.get('/api/auth/status', (req, res) => {
+app.get('/api/auth/status', async (req, res) => {
+  await ensureEnvAdminSeeded();
   const envAdmin = getEnvAdmin();
   const token = extractBearerToken(req);
   const verified = token ? verifySessionToken(token) : null;
@@ -1621,7 +1773,8 @@ app.put('/api/chats/sync', requireAuth, async (req, res) => {
 
 app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
   const envAdmin = getEnvAdmin();
-  const [dbUsers, allChats] = await Promise.all([dbListUsers(), dbGetAllChats()]);
+  const [usersResult, allChats] = await Promise.all([dbListUsers(), dbGetAllChats()]);
+  const dbUsers = usersResult.users;
   const seenEmails = new Set<string>();
   const rows: Array<{
     email: string;
@@ -1684,10 +1837,14 @@ app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
   });
 
   const supabaseConfigured = Boolean(getSupabaseConfig());
+  const warning = usersResult.error || (supabaseConfigured ? lastSupabaseWarning : null);
+  if (!usersResult.error && supabaseConfigured) {
+    lastSupabaseWarning = null;
+  }
   res.json({
     users: rows,
     storage: supabaseConfigured ? 'supabase' : 'memory',
-    ...(supabaseConfigured && lastSupabaseWarning ? { warning: lastSupabaseWarning } : {}),
+    ...(supabaseConfigured && warning ? { warning } : {}),
   });
 });
 
@@ -1695,9 +1852,9 @@ app.get('/api/admin/chats', requireAuth, requireAdmin, async (req, res) => {
   const emailFilter =
     typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
 
-  const [users, rawChats] = await Promise.all([dbListUsers(), dbGetAllChats(emailFilter || undefined)]);
+  const [usersResult, rawChats] = await Promise.all([dbListUsers(), dbGetAllChats(emailFilter || undefined)]);
   const nameMap = new Map<string, string>();
-  for (const u of users) {
+  for (const u of usersResult.users) {
     nameMap.set(u.email.toLowerCase(), u.name || '');
   }
   const envAdmin = getEnvAdmin();
