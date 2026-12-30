@@ -365,6 +365,425 @@ let claimedAdmin: StoredAccount | null = null;
 const revokedTokenIds = new Set<string>();
 const failedLoginBuckets = new Map<string, { count: number; resetAt: number }>();
 
+// --- Supabase Server-Side REST Persistence (optional, strongly recommended on Vercel) ---
+interface SupabaseConfig {
+  url: string;
+  key: string;
+}
+
+let lastSupabaseWarning: string | null = null;
+
+function sanitizeSupabaseErrorText(raw: string): string {
+  return raw
+    .replace(/\bsb_(secret|publishable)_[A-Za-z0-9_-]+/g, '[redacted-key]')
+    .replace(/\beyJ[A-Za-z0-9_.-]{20,}/g, '[redacted-jwt]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
+function getSupabaseConfig(): SupabaseConfig | null {
+  const rawUrl = stripOuterQuotes(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+  const projectId = stripOuterQuotes(process.env.SUPABASE_PROJECT_ID || '');
+  const url = rawUrl || (projectId && /^[a-z0-9]{10,40}$/i.test(projectId) ? `https://${projectId}.supabase.co` : '');
+  const key = stripOuterQuotes(
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_SECRET_KEY ||
+      process.env.SUPABASE_API_KEY ||
+      ''
+  );
+  if (!url || !key) return null;
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(url)) return null;
+  return { url, key };
+}
+
+function buildSupabaseHeaders(apiKey: string, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    apikey: apiKey,
+    'Content-Type': 'application/json',
+    ...extra,
+  };
+  // New sb_secret_ / sb_publishable_ keys are NOT JWTs — send only via apikey header.
+  if (!apiKey.startsWith('sb_secret_') && !apiKey.startsWith('sb_publishable_')) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+async function supabaseRequest<T>(
+  pathWithQuery: string,
+  init: RequestInit = {},
+  extraHeaders?: Record<string, string>
+): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) {
+    return { ok: false, status: 0, data: null, error: 'SUPABASE_NOT_CONFIGURED' };
+  }
+  try {
+    const res = await fetch(`${cfg.url}/rest/v1/${pathWithQuery}`, {
+      ...init,
+      headers: buildSupabaseHeaders(cfg.key, extraHeaders),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let msg = text;
+      try {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (typeof parsed?.message === 'string') msg = parsed.message;
+        else if (typeof parsed?.error === 'string') msg = parsed.error;
+      } catch {
+        // Keep raw truncated text
+      }
+      const clean = sanitizeSupabaseErrorText(msg || `HTTP ${res.status}`);
+      lastSupabaseWarning = clean;
+      console.error('[Supabase]', res.status, pathWithQuery.split('?')[0], clean);
+      return { ok: false, status: res.status, data: null, error: clean };
+    }
+
+    lastSupabaseWarning = null;
+    if (res.status === 204) {
+      return { ok: true, status: 204, data: null };
+    }
+    const text = await res.text().catch(() => '');
+    if (!text) {
+      return { ok: true, status: res.status, data: null };
+    }
+    return { ok: true, status: res.status, data: JSON.parse(text) as T };
+  } catch (err) {
+    const clean = sanitizeSupabaseErrorText(err instanceof Error ? err.message : 'Network error');
+    lastSupabaseWarning = clean;
+    console.error('[Supabase]', pathWithQuery.split('?')[0], clean);
+    return { ok: false, status: 0, data: null, error: clean };
+  }
+}
+
+interface SbUserRow {
+  email: string;
+  name?: string | null;
+  role: 'admin' | 'user';
+  password_hash: string;
+  created_at: number | string;
+}
+
+interface SbChatRow {
+  owner_email: string;
+  chat_id: string;
+  title: string;
+  mode: string;
+  language: LanguageMode;
+  character_sheet?: CharacterSheet | null;
+  messages?: StoredChatMessage[] | null;
+  created_at: number | string;
+  updated_at: number | string;
+}
+
+interface SbOtpRow {
+  email: string;
+  name?: string | null;
+  purpose: 'login' | 'signup';
+  pending_password_hash?: string | null;
+  code_hash: string;
+  expires_at: number | string;
+  last_sent_at: number | string;
+  attempts: number;
+}
+
+function mapSbUser(row: SbUserRow): StoredAccount {
+  return {
+    email: row.email.toLowerCase(),
+    ...(row.name ? { name: row.name } : {}),
+    role: row.role === 'admin' ? 'admin' : 'user',
+    passwordHash: row.password_hash,
+    createdAt: Number(row.created_at) || 0,
+  };
+}
+
+function mapSbChat(row: SbChatRow): StoredChatSession & { ownerEmail: string } {
+  const sanitizedMessages = Array.isArray(row.messages)
+    ? row.messages
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+        .slice(-MAX_SYNCED_MESSAGES_PER_CHAT)
+    : [];
+  return {
+    ownerEmail: row.owner_email.toLowerCase(),
+    id: row.chat_id,
+    title: row.title || 'New Chat',
+    mode: typeof row.mode === 'string' && MODE_INSTRUCTIONS[row.mode] ? row.mode : 'unfiltered_friend',
+    language:
+      row.language === 'english' || row.language === 'hinglish' || row.language === 'hindi'
+        ? row.language
+        : 'auto',
+    ...(row.character_sheet ? { characterSheet: row.character_sheet } : {}),
+    messages: sanitizedMessages,
+    createdAt: Number(row.created_at) || Date.now(),
+    updatedAt: Number(row.updated_at) || Number(row.created_at) || Date.now(),
+  };
+}
+
+async function dbGetUser(email: string): Promise<StoredAccount | null> {
+  const normalized = email.trim().toLowerCase();
+  if (getSupabaseConfig()) {
+    const res = await supabaseRequest<SbUserRow[]>(
+      `pear_users?email=eq.${encodeURIComponent(normalized)}&select=*&limit=1`
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      if (res.data.length > 0) {
+        const account = mapSbUser(res.data[0]);
+        registeredUsers.set(normalized, account);
+        return account;
+      }
+      return null;
+    }
+  }
+  return registeredUsers.get(normalized) || null;
+}
+
+async function dbUpsertUser(account: StoredAccount): Promise<{ ok: boolean; error?: string }> {
+  const normalized = account.email.trim().toLowerCase();
+  const normalizedAccount: StoredAccount = { ...account, email: normalized };
+  if (normalizedAccount.passwordHash !== 'env-managed') {
+    registeredUsers.set(normalized, normalizedAccount);
+  }
+  if (!getSupabaseConfig()) {
+    return { ok: true };
+  }
+  const res = await supabaseRequest(
+    'pear_users?on_conflict=email',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        email: normalized,
+        name: normalizedAccount.name || '',
+        role: normalizedAccount.role,
+        password_hash: normalizedAccount.passwordHash,
+        created_at: normalizedAccount.createdAt || Date.now(),
+      }),
+    },
+    { Prefer: 'resolution=merge-duplicates,return=minimal' }
+  );
+  return { ok: res.ok, error: res.error };
+}
+
+async function dbListUsers(): Promise<StoredAccount[]> {
+  if (getSupabaseConfig()) {
+    const res = await supabaseRequest<SbUserRow[]>(
+      'pear_users?select=*&order=created_at.desc'
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      return res.data.map(mapSbUser);
+    }
+  }
+  return Array.from(registeredUsers.values());
+}
+
+async function dbDeleteUser(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  let deleted = registeredUsers.delete(normalized);
+  userChatsStore.delete(normalized);
+  if (getSupabaseConfig()) {
+    await supabaseRequest(
+      `pear_chats?owner_email=eq.${encodeURIComponent(normalized)}`,
+      { method: 'DELETE' },
+      { Prefer: 'return=minimal' }
+    );
+    const res = await supabaseRequest(
+      `pear_users?email=eq.${encodeURIComponent(normalized)}`,
+      { method: 'DELETE' },
+      { Prefer: 'return=representation' }
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      deleted = deleted || res.data.length > 0;
+    }
+  }
+  return deleted;
+}
+
+async function dbGetOtp(email: string): Promise<OtpChallenge | null> {
+  const normalized = email.trim().toLowerCase();
+  if (getSupabaseConfig()) {
+    const res = await supabaseRequest<SbOtpRow[]>(
+      `pear_otp_challenges?email=eq.${encodeURIComponent(normalized)}&select=*&limit=1`
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      if (res.data.length === 0) return null;
+      const r = res.data[0];
+      return {
+        email: r.email.toLowerCase(),
+        ...(r.name ? { name: r.name } : {}),
+        purpose: r.purpose === 'login' ? 'login' : 'signup',
+        ...(r.pending_password_hash ? { pendingPasswordHash: r.pending_password_hash } : {}),
+        codeHash: r.code_hash,
+        expiresAt: Number(r.expires_at) || 0,
+        lastSentAt: Number(r.last_sent_at) || 0,
+        attempts: Number(r.attempts) || 0,
+      };
+    }
+  }
+  return otpChallenges.get(normalized) || null;
+}
+
+async function dbUpsertOtp(challenge: OtpChallenge): Promise<void> {
+  const normalized = challenge.email.trim().toLowerCase();
+  otpChallenges.set(normalized, { ...challenge, email: normalized });
+  if (!getSupabaseConfig()) return;
+  await supabaseRequest(
+    'pear_otp_challenges?on_conflict=email',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        email: normalized,
+        name: challenge.name || '',
+        purpose: challenge.purpose,
+        pending_password_hash: challenge.pendingPasswordHash || null,
+        code_hash: challenge.codeHash,
+        expires_at: challenge.expiresAt,
+        last_sent_at: challenge.lastSentAt,
+        attempts: challenge.attempts,
+      }),
+    },
+    { Prefer: 'resolution=merge-duplicates,return=minimal' }
+  );
+}
+
+async function dbDeleteOtp(email: string): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  otpChallenges.delete(normalized);
+  if (!getSupabaseConfig()) return;
+  await supabaseRequest(
+    `pear_otp_challenges?email=eq.${encodeURIComponent(normalized)}`,
+    { method: 'DELETE' },
+    { Prefer: 'return=minimal' }
+  );
+}
+
+async function dbGetChatsForUser(ownerEmail: string): Promise<StoredChatSession[]> {
+  const normalized = ownerEmail.trim().toLowerCase();
+  if (getSupabaseConfig()) {
+    const res = await supabaseRequest<SbChatRow[]>(
+      `pear_chats?owner_email=eq.${encodeURIComponent(normalized)}&select=*&order=updated_at.desc`
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      const mapped = res.data.map(mapSbChat).map(({ ownerEmail: _owner, ...chat }) => chat);
+      userChatsStore.set(normalized, mapped);
+      return mapped;
+    }
+  }
+  return userChatsStore.get(normalized) || [];
+}
+
+async function dbGetAllChats(
+  emailFilter?: string
+): Promise<Array<StoredChatSession & { ownerEmail: string }>> {
+  const normalizedFilter = emailFilter ? emailFilter.trim().toLowerCase() : '';
+  if (getSupabaseConfig()) {
+    const filterPart = normalizedFilter
+      ? `&owner_email=eq.${encodeURIComponent(normalizedFilter)}`
+      : '';
+    const res = await supabaseRequest<SbChatRow[]>(
+      `pear_chats?select=*${filterPart}&order=updated_at.desc`
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      return res.data.map(mapSbChat);
+    }
+  }
+  const rows: Array<StoredChatSession & { ownerEmail: string }> = [];
+  for (const [ownerEmail, chats] of userChatsStore.entries()) {
+    if (normalizedFilter && ownerEmail !== normalizedFilter) continue;
+    for (const chat of chats) {
+      rows.push({ ...chat, ownerEmail });
+    }
+  }
+  rows.sort((a, b) => b.updatedAt - a.updatedAt);
+  return rows;
+}
+
+async function dbSyncChatsForUser(
+  ownerEmail: string,
+  chats: StoredChatSession[]
+): Promise<{ syncedToSupabase: boolean; error?: string }> {
+  const normalized = ownerEmail.trim().toLowerCase();
+  userChatsStore.set(normalized, chats);
+  if (!getSupabaseConfig()) {
+    return { syncedToSupabase: false };
+  }
+
+  let ok = true;
+  let error: string | undefined;
+
+  if (chats.length > 0) {
+    const payload = chats.map((chat) => ({
+      owner_email: normalized,
+      chat_id: chat.id,
+      title: chat.title || 'New Chat',
+      mode: chat.mode,
+      language: chat.language,
+      character_sheet: chat.characterSheet || null,
+      messages: chat.messages,
+      created_at: chat.createdAt,
+      updated_at: chat.updatedAt,
+    }));
+    const upsertRes = await supabaseRequest(
+      'pear_chats?on_conflict=owner_email,chat_id',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      { Prefer: 'resolution=merge-duplicates,return=minimal' }
+    );
+    if (!upsertRes.ok) {
+      ok = false;
+      error = upsertRes.error;
+    }
+  }
+
+  // Delete chats removed on the client so Supabase stays an exact mirror
+  if (ok) {
+    const existingRes = await supabaseRequest<Array<{ chat_id: string }>>(
+      `pear_chats?owner_email=eq.${encodeURIComponent(normalized)}&select=chat_id`
+    );
+    if (existingRes.ok && Array.isArray(existingRes.data)) {
+      const keepIds = new Set(chats.map((c) => c.id));
+      const staleIds = existingRes.data.map((r) => r.chat_id).filter((id) => !keepIds.has(id));
+      for (const staleId of staleIds) {
+        await supabaseRequest(
+          `pear_chats?owner_email=eq.${encodeURIComponent(normalized)}&chat_id=eq.${encodeURIComponent(staleId)}`,
+          { method: 'DELETE' },
+          { Prefer: 'return=minimal' }
+        );
+      }
+    }
+  }
+
+  return { syncedToSupabase: ok, ...(error ? { error } : {}) };
+}
+
+async function dbDeleteChat(ownerEmail: string, chatId: string): Promise<boolean> {
+  const normalized = ownerEmail.trim().toLowerCase();
+  let deleted = false;
+  const existing = userChatsStore.get(normalized);
+  if (existing) {
+    const next = existing.filter((c) => c.id !== chatId);
+    if (next.length !== existing.length) {
+      userChatsStore.set(normalized, next);
+      deleted = true;
+    }
+  }
+  if (getSupabaseConfig()) {
+    const res = await supabaseRequest(
+      `pear_chats?owner_email=eq.${encodeURIComponent(normalized)}&chat_id=eq.${encodeURIComponent(chatId)}`,
+      { method: 'DELETE' },
+      { Prefer: 'return=representation' }
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      deleted = deleted || res.data.length > 0;
+    }
+  }
+  return deleted;
+}
+
 function sanitizeSyncedChats(raw: unknown): StoredChatSession[] {
   if (!Array.isArray(raw)) return [];
   const result: StoredChatSession[] = [];
@@ -804,6 +1223,7 @@ app.get('/api/auth/status', (req, res) => {
     envConfigured: Boolean(envAdmin),
     needsAdminSetup: !envAdmin && !claimedAdmin,
     otpConfigured: Boolean((process.env.RESEND_API_KEY || '').trim()),
+    supabaseConfigured: Boolean(getSupabaseConfig()),
     user: verified?.user || null,
   });
 });
@@ -826,7 +1246,7 @@ app.post('/api/auth/otp/send', async (req, res) => {
   }
 
   const now = Date.now();
-  const existing = otpChallenges.get(email);
+  const existing = await dbGetOtp(email);
   if (!existing || existing.purpose !== 'signup' || !existing.pendingPasswordHash || now > existing.expiresAt) {
     res.status(400).json({
       message: 'No pending signup found for this email. Please submit the Sign up form again.',
@@ -861,7 +1281,7 @@ app.post('/api/auth/otp/send', async (req, res) => {
   }
 
   recordOtpSend(sendKey);
-  otpChallenges.set(email, {
+  await dbUpsertOtp({
     email,
     name: rawName || existing.name,
     purpose: 'signup',
@@ -879,7 +1299,7 @@ app.post('/api/auth/otp/send', async (req, res) => {
   });
 });
 
-app.post('/api/auth/otp/verify', (req, res) => {
+app.post('/api/auth/otp/verify', async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const code = typeof req.body?.code === 'string' ? req.body.code.trim().replace(/\s+/g, '') : '';
 
@@ -898,20 +1318,20 @@ app.post('/api/auth/otp/verify', (req, res) => {
     return;
   }
 
-  const challenge = otpChallenges.get(email);
+  const challenge = await dbGetOtp(email);
   if (!challenge) {
     res.status(400).json({ message: 'No active code found for this email. Request a new code.' });
     return;
   }
 
   if (Date.now() > challenge.expiresAt) {
-    otpChallenges.delete(email);
+    await dbDeleteOtp(email);
     res.status(400).json({ message: 'This code has expired. Please request a new code.' });
     return;
   }
 
   if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
-    otpChallenges.delete(email);
+    await dbDeleteOtp(email);
     res.status(429).json({ message: 'Too many wrong attempts. Request a new code.' });
     return;
   }
@@ -921,10 +1341,11 @@ app.post('/api/auth/otp/verify', (req, res) => {
     challenge.attempts += 1;
     recordFailedLogin(rateKey);
     if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
-      otpChallenges.delete(email);
+      await dbDeleteOtp(email);
       res.status(429).json({ message: 'Too many wrong attempts. Request a new code.' });
       return;
     }
+    await dbUpsertOtp(challenge);
     const remaining = OTP_MAX_ATTEMPTS - challenge.attempts;
     res.status(401).json({
       message: `Invalid code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
@@ -933,7 +1354,7 @@ app.post('/api/auth/otp/verify', (req, res) => {
   }
 
   // Single-use: consume challenge immediately
-  otpChallenges.delete(email);
+  await dbDeleteOtp(email);
   clearFailedLogin(rateKey);
 
   if (challenge.purpose !== 'signup' || !challenge.pendingPasswordHash) {
@@ -942,10 +1363,11 @@ app.post('/api/auth/otp/verify', (req, res) => {
   }
 
   const envAdmin = getEnvAdmin();
+  const existingUser = await dbGetUser(email);
   if (
     (envAdmin && envAdmin.email === email) ||
     (claimedAdmin && claimedAdmin.email === email) ||
-    registeredUsers.has(email)
+    existingUser
   ) {
     res.status(409).json({
       message: 'An account with this email already exists. Please sign in.',
@@ -960,14 +1382,22 @@ app.post('/api/auth/otp/verify', (req, res) => {
     passwordHash: challenge.pendingPasswordHash,
     createdAt: Date.now(),
   };
-  registeredUsers.set(email, account);
+  const saved = await dbUpsertUser(account);
+  if (getSupabaseConfig() && !saved.ok) {
+    console.error('[Pear] Failed to persist verified user to Supabase:', saved.error);
+  }
 
   const user: AuthUser = {
     email: account.email,
     ...(account.name ? { name: account.name } : {}),
     role: account.role,
   };
-  res.status(201).json({ token: issueSessionToken(user), user, isNewUser: true });
+  res.status(201).json({
+    token: issueSessionToken(user),
+    user,
+    isNewUser: true,
+    syncedToSupabase: getSupabaseConfig() ? saved.ok : false,
+  });
 });
 
 app.post('/api/auth/bootstrap-admin', (req, res) => {
@@ -1016,10 +1446,11 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   const envAdmin = getEnvAdmin();
+  const existingUser = await dbGetUser(email);
   if (
     (envAdmin && envAdmin.email === email) ||
     (claimedAdmin && claimedAdmin.email === email) ||
-    registeredUsers.has(email)
+    existingUser
   ) {
     res.status(409).json({ message: 'An account with this email already exists. Please sign in.' });
     return;
@@ -1034,7 +1465,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   const now = Date.now();
-  const existing = otpChallenges.get(email);
+  const existing = await dbGetOtp(email);
   if (existing && now - existing.lastSentAt < OTP_COOLDOWN_MS) {
     const waitSec = Math.ceil((OTP_COOLDOWN_MS - (now - existing.lastSentAt)) / 1000);
     res.status(429).json({
@@ -1062,7 +1493,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   recordOtpSend(sendKey);
-  otpChallenges.set(email, {
+  await dbUpsertOtp({
     email,
     ...(rawName ? { name: rawName } : {}),
     purpose: 'signup',
@@ -1082,7 +1513,7 @@ app.post('/api/auth/register', async (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -1101,6 +1532,15 @@ app.post('/api/auth/login', (req, res) => {
   if (envAdmin && timingSafeTextEqual(email, envAdmin.email) && timingSafeTextEqual(password, envAdmin.password)) {
     clearFailedLogin(rateKey);
     const user: AuthUser = { email: envAdmin.email, role: 'admin' };
+    if (getSupabaseConfig()) {
+      await dbUpsertUser({
+        email: envAdmin.email,
+        name: 'Admin',
+        role: 'admin',
+        passwordHash: 'env-managed',
+        createdAt: Date.now(),
+      }).catch(() => {});
+    }
     res.json({ token: issueSessionToken(user), user });
     return;
   }
@@ -1115,8 +1555,8 @@ app.post('/api/auth/login', (req, res) => {
     }
   }
 
-  const stored = registeredUsers.get(email);
-  if (stored && verifyPasswordHash(password, stored.passwordHash)) {
+  const stored = await dbGetUser(email);
+  if (stored && stored.passwordHash !== 'env-managed' && verifyPasswordHash(password, stored.passwordHash)) {
     clearFailedLogin(rateKey);
     const user: AuthUser = {
       email: stored.email,
@@ -1147,7 +1587,20 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-app.put('/api/chats/sync', requireAuth, (req, res) => {
+app.get('/api/chats/mine', requireAuth, async (req, res) => {
+  const authUser = (req as express.Request & { authUser?: AuthUser }).authUser;
+  if (!authUser) {
+    res.status(401).json({ message: 'Authentication required.' });
+    return;
+  }
+  const chats = await dbGetChatsForUser(authUser.email);
+  res.json({
+    chats,
+    storage: getSupabaseConfig() ? 'supabase' : 'memory',
+  });
+});
+
+app.put('/api/chats/sync', requireAuth, async (req, res) => {
   const authUser = (req as express.Request & { authUser?: AuthUser }).authUser;
   if (!authUser) {
     res.status(401).json({ message: 'Authentication required.' });
@@ -1158,12 +1611,17 @@ app.put('/api/chats/sync', requireAuth, (req, res) => {
     return;
   }
   const sanitized = sanitizeSyncedChats(req.body.chats);
-  userChatsStore.set(authUser.email.toLowerCase(), sanitized);
-  res.json({ ok: true, count: sanitized.length });
+  const result = await dbSyncChatsForUser(authUser.email, sanitized);
+  res.json({
+    ok: true,
+    count: sanitized.length,
+    syncedToSupabase: result.syncedToSupabase,
+  });
 });
 
-app.get('/api/admin/users', requireAuth, requireAdmin, (_req, res) => {
+app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
   const envAdmin = getEnvAdmin();
+  const [dbUsers, allChats] = await Promise.all([dbListUsers(), dbGetAllChats()]);
   const seenEmails = new Set<string>();
   const rows: Array<{
     email: string;
@@ -1174,26 +1632,29 @@ app.get('/api/admin/users', requireAuth, requireAdmin, (_req, res) => {
     messageCount: number;
   }> = [];
 
-  const getCounts = (email: string) => {
-    const list = userChatsStore.get(email.toLowerCase()) || [];
-    const messageCount = list.reduce((sum, c) => sum + c.messages.length, 0);
-    return { chatCount: list.length, messageCount };
-  };
+  const countsMap = new Map<string, { chatCount: number; messageCount: number }>();
+  for (const chat of allChats) {
+    const key = chat.ownerEmail.toLowerCase();
+    const prev = countsMap.get(key) || { chatCount: 0, messageCount: 0 };
+    prev.chatCount += 1;
+    prev.messageCount += chat.messages.length;
+    countsMap.set(key, prev);
+  }
 
-  for (const u of registeredUsers.values()) {
-    seenEmails.add(u.email.toLowerCase());
-    const { chatCount, messageCount } = getCounts(u.email);
+  for (const u of dbUsers) {
+    const key = u.email.toLowerCase();
+    seenEmails.add(key);
+    const counts = countsMap.get(key) || { chatCount: 0, messageCount: 0 };
     rows.push({
       email: u.email,
       name: u.name || '',
       role: u.role,
       createdAt: u.createdAt,
-      chatCount,
-      messageCount,
+      chatCount: counts.chatCount,
+      messageCount: counts.messageCount,
     });
   }
 
-  // Include active admin account if it has synced chats or exists
   const activeAdmin = envAdmin
     ? { email: envAdmin.email, name: 'Admin', role: 'admin' as const, createdAt: 0 }
     : claimedAdmin
@@ -1206,11 +1667,14 @@ app.get('/api/admin/users', requireAuth, requireAdmin, (_req, res) => {
       : null;
 
   if (activeAdmin && !seenEmails.has(activeAdmin.email.toLowerCase())) {
-    const { chatCount, messageCount } = getCounts(activeAdmin.email);
+    const counts = countsMap.get(activeAdmin.email.toLowerCase()) || {
+      chatCount: 0,
+      messageCount: 0,
+    };
     rows.push({
       ...activeAdmin,
-      chatCount,
-      messageCount,
+      chatCount: counts.chatCount,
+      messageCount: counts.messageCount,
     });
   }
 
@@ -1219,39 +1683,41 @@ app.get('/api/admin/users', requireAuth, requireAdmin, (_req, res) => {
     return b.createdAt - a.createdAt;
   });
 
-  res.json({ users: rows });
+  const supabaseConfigured = Boolean(getSupabaseConfig());
+  res.json({
+    users: rows,
+    storage: supabaseConfigured ? 'supabase' : 'memory',
+    ...(supabaseConfigured && lastSupabaseWarning ? { warning: lastSupabaseWarning } : {}),
+  });
 });
 
-app.get('/api/admin/chats', requireAuth, requireAdmin, (req, res) => {
+app.get('/api/admin/chats', requireAuth, requireAdmin, async (req, res) => {
   const emailFilter =
     typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
 
-  const allChats: Array<
-    StoredChatSession & {
-      ownerEmail: string;
-      ownerName: string;
-    }
-  > = [];
-
-  for (const [ownerEmail, chats] of userChatsStore.entries()) {
-    if (emailFilter && ownerEmail !== emailFilter) continue;
-    const ownerAccount = registeredUsers.get(ownerEmail);
-    const ownerName =
-      ownerAccount?.name || (claimedAdmin?.email === ownerEmail ? 'Admin' : '');
-    for (const chat of chats) {
-      allChats.push({
-        ...chat,
-        ownerEmail,
-        ownerName,
-      });
-    }
+  const [users, rawChats] = await Promise.all([dbListUsers(), dbGetAllChats(emailFilter || undefined)]);
+  const nameMap = new Map<string, string>();
+  for (const u of users) {
+    nameMap.set(u.email.toLowerCase(), u.name || '');
   }
+  const envAdmin = getEnvAdmin();
+  if (envAdmin && !nameMap.has(envAdmin.email)) {
+    nameMap.set(envAdmin.email, 'Admin');
+  }
+  if (claimedAdmin && !nameMap.has(claimedAdmin.email)) {
+    nameMap.set(claimedAdmin.email, claimedAdmin.name || 'Admin');
+  }
+
+  const allChats = rawChats.map((chat) => ({
+    ...chat,
+    ownerName: nameMap.get(chat.ownerEmail.toLowerCase()) || '',
+  }));
 
   allChats.sort((a, b) => b.updatedAt - a.updatedAt);
   res.json({ chats: allChats });
 });
 
-app.delete('/api/admin/chats/:ownerEmail/:chatId', requireAuth, requireAdmin, (req, res) => {
+app.delete('/api/admin/chats/:ownerEmail/:chatId', requireAuth, requireAdmin, async (req, res) => {
   const ownerEmail = decodeURIComponent(String(req.params.ownerEmail || ''))
     .trim()
     .toLowerCase();
@@ -1260,21 +1726,15 @@ app.delete('/api/admin/chats/:ownerEmail/:chatId', requireAuth, requireAdmin, (r
     res.status(400).json({ message: 'Invalid chat identifier.' });
     return;
   }
-  const existing = userChatsStore.get(ownerEmail);
-  if (!existing) {
+  const deleted = await dbDeleteChat(ownerEmail, chatId);
+  if (!deleted) {
     res.status(404).json({ message: 'Chat not found.' });
     return;
   }
-  const next = existing.filter((c) => c.id !== chatId);
-  if (next.length === existing.length) {
-    res.status(404).json({ message: 'Chat not found.' });
-    return;
-  }
-  userChatsStore.set(ownerEmail, next);
   res.json({ ok: true });
 });
 
-app.delete('/api/admin/users/:email', requireAuth, requireAdmin, (req, res) => {
+app.delete('/api/admin/users/:email', requireAuth, requireAdmin, async (req, res) => {
   const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
   const actor = (req as express.Request & { authUser?: AuthUser }).authUser;
   if (!targetEmail || !isValidEmail(targetEmail)) {
@@ -1285,12 +1745,11 @@ app.delete('/api/admin/users/:email', requireAuth, requireAdmin, (req, res) => {
     res.status(400).json({ message: 'You cannot delete the active admin account.' });
     return;
   }
-  if (!registeredUsers.has(targetEmail)) {
+  const deleted = await dbDeleteUser(targetEmail);
+  if (!deleted) {
     res.status(404).json({ message: 'Member account not found.' });
     return;
   }
-  registeredUsers.delete(targetEmail);
-  userChatsStore.delete(targetEmail);
   res.json({ ok: true });
 });
 

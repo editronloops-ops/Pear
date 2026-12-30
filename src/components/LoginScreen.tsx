@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Moon, Sun, ArrowRight, ShieldCheck, Mail } from 'lucide-react';
+import { Eye, EyeOff, Moon, Sun, ArrowRight, Mail } from 'lucide-react';
 import type { AuthUser, ThemeMode } from '../types';
 import { HERO_BANNER_IMAGE } from '../data/presets';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -7,18 +7,16 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface LoginScreenProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
-  needsAdminSetup: boolean;
   otpConfigured: boolean;
   initialError?: string | null;
-  onAuthenticated: (token: string, user: AuthUser, justClaimedAdmin?: boolean) => void;
+  onAuthenticated: (token: string, user: AuthUser) => void;
 }
 
-type AuthTab = 'login' | 'register' | 'admin-setup';
+type AuthTab = 'login' | 'register';
 
 export function LoginScreen({
   theme,
   onToggleTheme,
-  needsAdminSetup,
   otpConfigured,
   initialError,
   onAuthenticated,
@@ -65,7 +63,6 @@ export function LoginScreen({
     return () => window.clearTimeout(timer);
   }, [resendInSec]);
 
-  const isSetupMode = tab === 'admin-setup' && needsAdminSetup;
   const isRegisterMode = tab === 'register';
   const isVerifyStep = isRegisterMode && otpStep === 'verify';
 
@@ -163,7 +160,7 @@ export function LoginScreen({
       }
 
       if (typeof data.token === 'string' && data.user && typeof data.user === 'object' && 'email' in data.user) {
-        onAuthenticated(data.token, data.user as AuthUser, false);
+        onAuthenticated(data.token, data.user as AuthUser);
       } else {
         setError('Unexpected response from server.');
       }
@@ -193,16 +190,12 @@ export function LoginScreen({
       setError('Password must be at least 6 characters.');
       return;
     }
-    if ((isSetupMode || isRegisterMode) && password !== confirmPassword) {
+    if (isRegisterMode && password !== confirmPassword) {
       setError('Passwords do not match.');
       return;
     }
 
-    const endpoint = isSetupMode
-      ? '/api/auth/bootstrap-admin'
-      : isRegisterMode
-        ? '/api/auth/register'
-        : '/api/auth/login';
+    const endpoint = isRegisterMode ? '/api/auth/register' : '/api/auth/login';
 
     setSubmitting(true);
     try {
@@ -240,7 +233,7 @@ export function LoginScreen({
       }
 
       if (typeof data.token === 'string' && data.user && typeof data.user === 'object' && 'email' in data.user) {
-        onAuthenticated(data.token, data.user as AuthUser, isSetupMode);
+        onAuthenticated(data.token, data.user as AuthUser);
       } else {
         setError('Unexpected response from server.');
       }
@@ -274,12 +267,7 @@ export function LoginScreen({
 
         <main className="mx-auto w-full max-w-[420px] py-10 space-y-7">
           <div className="space-y-2">
-            {isSetupMode ? (
-              <p className="inline-flex items-center gap-1.5 text-xs font-mono text-[#4F6413] dark:text-[#B8CF5E]">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>First-run admin setup</span>
-              </p>
-            ) : isVerifyStep ? (
+            {isVerifyStep ? (
               <p className="inline-flex items-center gap-1.5 text-xs font-mono text-[#4F6413] dark:text-[#B8CF5E]">
                 <Mail className="w-3.5 h-3.5 shrink-0" />
                 <span>Email verification</span>
@@ -291,31 +279,23 @@ export function LoginScreen({
             )}
 
             <h1 className="font-editorial text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
-              {isSetupMode
-                ? 'Claim admin access.'
-                : isVerifyStep
-                  ? 'Verify your email.'
-                  : isRegisterMode
-                    ? 'Create your account.'
-                    : 'Sign in to Pear.'}
+              {isVerifyStep
+                ? 'Verify your email.'
+                : isRegisterMode
+                  ? 'Create your account.'
+                  : 'Sign in to Pear.'}
             </h1>
 
             <p className="text-sm leading-relaxed text-[#5C5950] dark:text-[#9A968A]">
-              {isSetupMode
-                ? 'Set the admin email and password once. You can also configure ADMIN_EMAIL and ADMIN_PASSWORD in Settings > Secrets.'
-                : isVerifyStep
-                  ? 'We sent a 6-digit OTP to your email. Enter it below to finish creating your account.'
-                  : isRegisterMode
-                    ? 'Enter your details and we’ll email a 6-digit OTP to verify your account.'
-                    : 'Sign in with your email and password (member or admin account).'}
+              {isVerifyStep
+                ? 'We sent a 6-digit OTP to your email. Enter it below to finish creating your account.'
+                : isRegisterMode
+                  ? 'Enter your details and we’ll email a 6-digit OTP to verify your account.'
+                  : 'Sign in with your email and password.'}
             </p>
           </div>
 
-          <div
-            className={`grid gap-1 p-1 rounded-lg bg-[#EFECE3] dark:bg-[#181815] border border-[#DCD7CA] dark:border-[#2C2B25] ${
-              needsAdminSetup ? 'grid-cols-3' : 'grid-cols-2'
-            }`}
-          >
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EFECE3] dark:bg-[#181815] border border-[#DCD7CA] dark:border-[#2C2B25]">
             <button
               type="button"
               onClick={() => switchTab('login')}
@@ -338,19 +318,6 @@ export function LoginScreen({
             >
               Sign up
             </button>
-            {needsAdminSetup ? (
-              <button
-                type="button"
-                onClick={() => switchTab('admin-setup')}
-                className={`py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  tab === 'admin-setup'
-                    ? 'bg-[#FAF9F5] dark:bg-[#2A2A24] text-[#191815] dark:text-[#EFECE4] shadow-sm'
-                    : 'text-[#5C5950] dark:text-[#9A968A]'
-                }`}
-              >
-                Admin
-              </button>
-            ) : null}
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -446,7 +413,7 @@ export function LoginScreen({
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={isSetupMode || isRegisterMode ? 'new-password' : 'current-password'}
+                    autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="At least 6 characters"
@@ -465,7 +432,7 @@ export function LoginScreen({
               </label>
             ) : null}
 
-            {!isVerifyStep && (isSetupMode || isRegisterMode) ? (
+            {!isVerifyStep && isRegisterMode ? (
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-[#5C5950] dark:text-[#9A968A]">
                   Confirm password
@@ -508,13 +475,11 @@ export function LoginScreen({
               <span>
                 {submitting
                   ? 'Working…'
-                  : isSetupMode
-                    ? 'Claim Admin & Continue'
-                    : isVerifyStep
-                      ? 'Verify & Create Account'
-                      : isRegisterMode
-                        ? 'Sign up & Send OTP'
-                        : 'Sign in'}
+                  : isVerifyStep
+                    ? 'Verify & Create Account'
+                    : isRegisterMode
+                      ? 'Sign up & Send OTP'
+                      : 'Sign in'}
               </span>
               {!submitting ? <ArrowRight className="w-4 h-4" /> : null}
             </button>

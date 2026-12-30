@@ -67,6 +67,7 @@ export function AdminUsersModal({
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [selectedChat, setSelectedChat] = useState<AdminChatRow | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -109,6 +110,15 @@ export function AdminUsersModal({
         if (active) {
           setMembers(Array.isArray(usersData.users) ? usersData.users : []);
           setChats(Array.isArray(chatsData.chats) ? chatsData.chats : []);
+          if (usersData.storage === 'memory') {
+            setStorageWarning(
+              'Running in temporary server memory. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Secrets / Vercel env vars to sync permanently to Supabase.'
+            );
+          } else if (typeof usersData.warning === 'string' && usersData.warning) {
+            setStorageWarning(`Supabase sync issue: ${usersData.warning}`);
+          } else {
+            setStorageWarning(null);
+          }
         }
       })
       .catch((err) => {
@@ -301,6 +311,13 @@ export function AdminUsersModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Admin-only storage status notice */}
+        {!selectedChat && storageWarning ? (
+          <div className="mx-5 mt-3 rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#EFECE3]/80 dark:bg-[#1D1D18] px-3.5 py-2 text-xs leading-relaxed text-[#5C5950] dark:text-[#A9A497] shrink-0">
+            {storageWarning}
+          </div>
+        ) : null}
 
         {/* Tabs (hidden when inspecting a single chat transcript) */}
         {!selectedChat ? (

@@ -36,7 +36,6 @@ export default function App() {
   const [view, setView] = useState<AppView>('home');
 
   const [authChecking, setAuthChecking] = useState(true);
-  const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [otpConfigured, setOtpConfigured] = useState(false);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -50,6 +49,7 @@ export default function App() {
   const [newChatModalOpen, setNewChatModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const chatsOwnerRef = useRef<string | null>(null);
+  const [chatsHydrated, setChatsHydrated] = useState(false);
 
   // Sync Tailwind v4 dark class, browser color-scheme, and PWA status bar theme-color
   useEffect(() => {
@@ -73,9 +73,55 @@ export default function App() {
     saveChats(chats, authUser.email);
   }, [chats, authUser?.email]);
 
-  // Sync the active user's chats to the server store so admins can review all activity
+  // Hydrate user's chats from server/Supabase on login so chats sync across devices
   useEffect(() => {
-    if (!authToken || !authUser?.email) return;
+    if (!authToken || !authUser?.email) {
+      setChatsHydrated(false);
+      return;
+    }
+    const targetEmail = authUser.email;
+    let active = true;
+    setChatsHydrated(false);
+
+    fetch('/api/chats/mine', {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || chatsOwnerRef.current !== targetEmail) return;
+        const remoteChats: ChatSession[] = Array.isArray(data?.chats) ? data.chats : [];
+        if (remoteChats.length > 0) {
+          setChats((local) => {
+            const byId = new Map<string, ChatSession>();
+            for (const c of local) byId.set(c.id, c);
+            for (const rc of remoteChats) {
+              const existing = byId.get(rc.id);
+              if (!existing || (rc.updatedAt || 0) >= (existing.updatedAt || 0)) {
+                byId.set(rc.id, rc);
+              }
+            }
+            return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+          });
+        }
+      })
+      .catch(() => {
+        // Keep local chats intact if offline or unreachable
+      })
+      .finally(() => {
+        if (active && chatsOwnerRef.current === targetEmail) {
+          setChatsHydrated(true);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authToken, authUser?.email]);
+
+  // Sync the active user's chats to the server/Supabase store after hydration
+  useEffect(() => {
+    if (!authToken || !authUser?.email || !chatsHydrated) return;
     if (chatsOwnerRef.current !== authUser.email) return;
 
     const timer = window.setTimeout(() => {
@@ -92,7 +138,7 @@ export default function App() {
     }, 550);
 
     return () => window.clearTimeout(timer);
-  }, [chats, authToken, authUser?.email]);
+  }, [chats, authToken, authUser?.email, chatsHydrated]);
 
   // Check server auth status on initial boot with retry on transient restarts
   useEffect(() => {
@@ -125,7 +171,6 @@ export default function App() {
             break;
           }
           if (!active) return;
-          setNeedsAdminSetup(Boolean(data?.needsAdminSetup));
           setOtpConfigured(Boolean(data?.otpConfigured));
           setAuthNotice(null);
           setAuthChecking(false);
@@ -154,7 +199,7 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = useCallback(
-    (token: string, user: AuthUser, justClaimedAdmin?: boolean) => {
+    (token: string, user: AuthUser) => {
       const userStories = loadStories(user.email);
       const userChats = loadChats(user.email);
       chatsOwnerRef.current = user.email;
@@ -165,18 +210,14 @@ export default function App() {
       setAuthToken(token);
       setAuthUser(user);
       setAuthNotice(null);
-      if (justClaimedAdmin) {
-        setNeedsAdminSetup(false);
-        notify(`Admin account claimed: ${user.email}`);
-      } else {
-        notify(`Signed in as ${user.name || user.email}`);
-      }
+      notify(`Signed in as ${user.name || user.email}`);
     },
     [notify]
   );
 
   const handleUnauthorized = useCallback(() => {
     chatsOwnerRef.current = null;
+    setChatsHydrated(false);
     setAuthToken(null);
     setAuthUser(null);
     setAdminUsersOpen(false);
@@ -186,6 +227,7 @@ export default function App() {
   const handleLogout = useCallback(async () => {
     const currentToken = authToken;
     chatsOwnerRef.current = null;
+    setChatsHydrated(false);
     setAuthToken(null);
     setAuthUser(null);
     setStories([]);
@@ -472,7 +514,6 @@ export default function App() {
       <LoginScreen
         theme={theme}
         onToggleTheme={toggleTheme}
-        needsAdminSetup={needsAdminSetup}
         otpConfigured={otpConfigured}
         initialError={authNotice}
         onAuthenticated={handleAuthenticated}
