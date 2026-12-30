@@ -94,23 +94,53 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [chats, authToken, authUser?.email]);
 
-  // Check server auth status on initial boot
+  // Check server auth status on initial boot with retry on transient restarts
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((data) => {
+    const delays = [0, 500, 1200];
+
+    const checkAuthStatus = async () => {
+      let lastError: string | null = null;
+      for (const delayMs of delays) {
         if (!active) return;
-        setNeedsAdminSetup(Boolean(data?.needsAdminSetup));
-        setOtpConfigured(Boolean(data?.otpConfigured));
-      })
-      .catch(() => {
-        if (!active) return;
-        setAuthNotice('Could not reach authentication server.');
-      })
-      .finally(() => {
-        if (active) setAuthChecking(false);
-      });
+        if (delayMs > 0) {
+          await new Promise((r) => window.setTimeout(r, delayMs));
+          if (!active) return;
+        }
+        try {
+          const res = await fetch('/api/auth/status', { cache: 'no-store' });
+          const contentType = (res.headers.get('content-type') || '').toLowerCase();
+          if (!contentType.includes('application/json')) {
+            lastError = `Authentication server returned an unexpected response (HTTP ${res.status}). Check your server deployment or Vercel logs.`;
+            if (res.status >= 500 && res.status <= 504) continue;
+            break;
+          }
+          const data = await res.json();
+          if (!res.ok) {
+            lastError =
+              typeof data?.message === 'string'
+                ? data.message
+                : `Authentication server error (HTTP ${res.status}).`;
+            if (res.status >= 502 && res.status <= 504) continue;
+            break;
+          }
+          if (!active) return;
+          setNeedsAdminSetup(Boolean(data?.needsAdminSetup));
+          setOtpConfigured(Boolean(data?.otpConfigured));
+          setAuthNotice(null);
+          setAuthChecking(false);
+          return;
+        } catch {
+          lastError = 'Could not reach authentication server. Please refresh and try again.';
+        }
+      }
+      if (active) {
+        setAuthNotice(lastError || 'Could not reach authentication server.');
+        setAuthChecking(false);
+      }
+    };
+
+    void checkAuthStatus();
     return () => {
       active = false;
     };

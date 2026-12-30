@@ -41,6 +41,23 @@ export function LoginScreen({
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
+    setError(initialError || null);
+  }, [initialError]);
+
+  const parseJsonSafe = async (res: Response): Promise<{ ok: boolean; data: Record<string, unknown> }> => {
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      return { ok: false, data: {} };
+    }
+    try {
+      const parsed = (await res.json()) as Record<string, unknown>;
+      return { ok: true, data: parsed && typeof parsed === 'object' ? parsed : {} };
+    } catch {
+      return { ok: false, data: {} };
+    }
+  };
+
+  useEffect(() => {
     if (resendInSec <= 0) return;
     const timer = window.setTimeout(() => {
       setResendInSec((s) => Math.max(0, s - 1));
@@ -83,7 +100,11 @@ export function LoginScreen({
           ...(name.trim() ? { name: name.trim() } : {}),
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const { ok: isJson, data } = await parseJsonSafe(res);
+      if (!isJson) {
+        setError(`Authentication server returned an unexpected response (HTTP ${res.status}).`);
+        return;
+      }
       if (!res.ok) {
         if (typeof data.retryAfterSec === 'number') {
           setResendInSec(data.retryAfterSec);
@@ -101,7 +122,7 @@ export function LoginScreen({
       setResendInSec(typeof data.cooldownSec === 'number' ? data.cooldownSec : 45);
       setOtpNotice(`6-digit code sent to ${trimmedEmail}. Valid for 10 minutes.`);
     } catch {
-      setError('Network error while sending OTP code.');
+      setError('Could not reach authentication server. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -127,7 +148,11 @@ export function LoginScreen({
           code: cleanedCode,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const { ok: isJson, data } = await parseJsonSafe(res);
+      if (!isJson) {
+        setError(`Authentication server returned an unexpected response (HTTP ${res.status}).`);
+        return;
+      }
       if (!res.ok) {
         setError(
           typeof data.message === 'string'
@@ -137,13 +162,13 @@ export function LoginScreen({
         return;
       }
 
-      if (typeof data.token === 'string' && data.user?.email) {
+      if (typeof data.token === 'string' && data.user && typeof data.user === 'object' && 'email' in data.user) {
         onAuthenticated(data.token, data.user as AuthUser, false);
       } else {
         setError('Unexpected response from server.');
       }
     } catch {
-      setError('Network error while verifying code.');
+      setError('Could not reach authentication server. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -191,7 +216,13 @@ export function LoginScreen({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      const { ok: isJson, data } = await parseJsonSafe(res);
+      if (!isJson) {
+        setError(
+          `Authentication server returned an unexpected response (HTTP ${res.status}). Check your server deployment or Vercel logs.`
+        );
+        return;
+      }
       if (!res.ok) {
         if (typeof data.retryAfterSec === 'number') {
           setResendInSec(data.retryAfterSec);
@@ -208,13 +239,13 @@ export function LoginScreen({
         return;
       }
 
-      if (typeof data.token === 'string' && data.user?.email) {
+      if (typeof data.token === 'string' && data.user && typeof data.user === 'object' && 'email' in data.user) {
         onAuthenticated(data.token, data.user as AuthUser, isSetupMode);
       } else {
         setError('Unexpected response from server.');
       }
     } catch {
-      setError('Network error. Please try again.');
+      setError('Could not reach authentication server. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -420,7 +451,7 @@ export function LoginScreen({
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="At least 6 characters"
                     required
-                    className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] pl-3.5 pr-10 py-2.5 text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
+                    className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] pl-3.5 pr-10 py-2.5 text-base sm:text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
                   />
                   <button
                     type="button"
@@ -446,7 +477,7 @@ export function LoginScreen({
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
                   required
-                  className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3.5 py-2.5 text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
+                  className="w-full rounded-lg border border-[#DCD7CA] dark:border-[#2C2B25] bg-[#FAF9F5] dark:bg-[#181815] px-3.5 py-2.5 text-base sm:text-sm text-[#191815] dark:text-[#EFECE4] placeholder:text-[#7D796F] focus:outline-none focus:border-[#4F6413] dark:focus:border-[#B8CF5E]"
                 />
               </label>
             ) : null}
